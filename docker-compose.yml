@@ -1,0 +1,64 @@
+name: compose-advanced
+
+services:
+  db:
+    image: mysql:8.0
+    container_name: adv-mysql
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      - MYSQL_DATABASE=${MYSQL_DATABASE}
+      - MYSQL_ROOT_PASSWORD=${MYSQL_ROOT_PASSWORD}
+    volumes:
+      - db_data:/var/lib/mysql
+      - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    networks:
+      - back_net
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -p$$MYSQL_ROOT_PASSWORD"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # Web service có thể scale nhiều bản sao.
+  # Dùng image demo hiển thị hostname để dễ chứng minh scaling.
+  web:
+    image: nginxdemos/hello
+    # KHÔNG publish port trực tiếp để tránh conflict khi scale
+    # Thay vào đó, mình publish qua service 'gateway' bên dưới.
+    restart: unless-stopped
+    volumes:
+      # gắn nội dung web tĩnh (không bắt buộc cho image này, nhưng để minh họa volume mapping)
+      - ./web/html:/usr/share/nginx/html:ro
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - front_net
+      - back_net
+
+  # Gateway Nginx: mở cổng host và proxy vào service 'web'
+  # (để bạn có thể truy cập từ browser dù web có nhiều replica)
+  gateway:
+    image: nginx:alpine
+    container_name: adv-gateway
+    restart: unless-stopped
+    ports:
+      - "${WEB_PORT}:80"
+    volumes:
+      - ./web/html:/usr/share/nginx/html:ro
+      - ./nginx-gw.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      web:
+        condition: service_started
+    networks:
+      - front_net
+
+volumes:
+  db_data:
+
+networks:
+  front_net:
+    driver: bridge
+  back_net:
+    driver: bridge
